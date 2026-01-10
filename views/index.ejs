@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Real-Time Location Tracker</title>
+    <title>Real-Time Location Tracker with Routing</title>
     
     <!-- Leaflet Map Library -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" 
@@ -48,6 +48,56 @@
                 <span class="slider"></span>
             </label>
             <span id="tracking-status">Tracking: ON</span>
+        </div>
+
+        <!-- ===== ROUTE SECTION ===== -->
+        <div class="route-section">
+            <h4><i class="fas fa-route"></i> Route Planning</h4>
+            
+            <!-- From Location -->
+            <div class="route-input-group">
+                <label>FROM:</label>
+                <input 
+                    type="text" 
+                    id="from-location" 
+                    placeholder="Current Location"
+                    disabled
+                    class="location-input from-input"
+                />
+            </div>
+
+            <!-- To Location -->
+            <div class="route-input-group">
+                <label>TO:</label>
+                <div class="to-input-wrapper">
+                    <input 
+                        type="text" 
+                        id="to-location" 
+                        placeholder="Enter coordinates or click a user"
+                        class="location-input to-input"
+                    />
+                    <button id="set-destination-btn" class="btn-set">
+                        Set
+                    </button>
+                </div>
+            </div>
+
+            <!-- Route Details -->
+            <div id="route-details" class="route-details" style="display: none;">
+                <div class="route-info">
+                    <div class="info-item">
+                        <i class="fas fa-road"></i>
+                        <span id="route-distance">0 km</span>
+                    </div>
+                    <div class="info-item">
+                        <i class="fas fa-clock"></i>
+                        <span id="route-duration">0 mins</span>
+                    </div>
+                </div>
+                <button id="clear-route-btn" class="btn-clear">
+                    <i class="fas fa-times"></i> Clear Route
+                </button>
+            </div>
         </div>
 
         <!-- Active Users List -->

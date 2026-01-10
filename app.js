@@ -13,40 +13,33 @@ app.use(express.static(path.join(__dirname, "public")));
 
 // ===== VALIDATION FUNCTION =====
 function validateCoordinates(latitude, longitude) {
-  // Check if values exist
   if (latitude === undefined || longitude === undefined) {
     return { valid: false, error: "Missing coordinates" };
   }
 
-  // Convert to numbers
-  const lat = parseFloat(latitude);
-  const lon = parseFloat(longitude);
+  let lat = parseFloat(latitude);
+  let lon = parseFloat(longitude);
 
-  // Check if conversion successful
   if (isNaN(lat) || isNaN(lon)) {
     return { valid: false, error: "Coordinates must be numbers" };
   }
 
-  // Validate latitude range (-90 to 90)
   if (lat < -90 || lat > 90) {
     return { valid: false, error: "Invalid latitude (must be -90 to 90)" };
   }
 
-  // Validate longitude range (-180 to 180)
   if (lon < -180 || lon > 180) {
     return { valid: false, error: "Invalid longitude (must be -180 to 180)" };
   }
 
-  // Check for precision (prevent overly precise data)
-  const latDecimal = lat.toString().split('.')[1]?.length || 0;
-  const lonDecimal = lon.toString().split('.')[1]?.length || 0;
-  
-  if (latDecimal > 6 || lonDecimal > 6) {
-    return { valid: false, error: "Coordinates too precise (max 6 decimals)" };
-  }
+  // FIXED: Round to 6 decimals instead of rejecting
+  lat = Math.round(lat * 1000000) / 1000000;
+  lon = Math.round(lon * 1000000) / 1000000;
 
   return { valid: true, latitude: lat, longitude: lon };
 }
+
+ 
 
 // ===== RATE LIMITING CONFIGURATION =====
 const userUpdateTimestamps = new Map();
@@ -78,7 +71,57 @@ function isRateLimited(socketId) {
   userUpdateTimestamps.set(socketId, now);
   return false;
 }
+
+ 
+// ===== ROUTE CALCULATION FUNCTIONS =====
+function calculateDistance(lat1, lon1, lat2, lon2) {
+  // Haversine formula to calculate distance between two coordinates
+  const R = 6371; // Earth's radius in kilometers
+  
+  const dLat = (lat2 - lat1) * (Math.PI / 180);
+  const dLon = (lon2 - lon1) * (Math.PI / 180);
+  
+  const a = 
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const distance = R * c; // Distance in kilometers
+  
+  return Math.round(distance * 100) / 100; // Round to 2 decimals
+}
+
+function calculateDuration(distance) {
+  // Estimate time: Average 40 km/h in city
+  const avgSpeed = 40;
+  const durationHours = distance / avgSpeed;
+  const durationMinutes = Math.round(durationHours * 60);
+  
+  return durationMinutes;
+}
+
+function generateRoute(lat1, lon1, lat2, lon2) {
+  // Create waypoints between from and to locations
+  // Simple straight line with intermediate points
+  const points = [];
+  const steps = 50; // Number of points in route
+  
+  for (let i = 0; i <= steps; i++) {
+    const fraction = i / steps;
+    const lat = lat1 + (lat2 - lat1) * fraction;
+    const lon = lon1 + (lon2 - lon1) * fraction;
+    points.push([lat, lon]);
+  }
+  
+  return points;
+}
+
 const activeUsers = new Set();
+
+// ===== ROUTE STORAGE =====
+const userRoutes = new Map();
+
 // ===== SOCKET.IO CONNECTION HANDLER =====
 io.on("connection", function (socket) {
   try {
@@ -124,19 +167,102 @@ io.on("connection", function (socket) {
         });
       }
     });
+    
+    socket.on("set-route", function (data) {
+  try {
+    // ===== VALIDATE FROM LOCATION =====
+    const fromValidation = validateCoordinates(
+      data.from.latitude,
+      data.from.longitude
+    );
 
-    // USER DISCONNECT with error handling
-    socket.on("disconnect", function () {
-      try {
-        activeUsers.delete(socket.id);
-        userUpdateTimestamps.delete(socket.id);
-        socket.broadcast.emit("user-disconnect", socket.id);
-        io.emit("user-count", io.engine.clientsCount);
-        console.log(`❌ User ${socket.id.substring(0, 4)} disconnected`);
-      } catch (error) {
-        console.error("❌ Error in disconnect handler:", error.message);
-      }
+    if (!fromValidation.valid) {
+      socket.emit("route-error", { message: "Invalid from location" });
+      console.warn(`Invalid from location: ${fromValidation.error}`);
+      return;
+    }
+
+    // ===== VALIDATE TO LOCATION =====
+    const toValidation = validateCoordinates(
+      data.to.latitude,
+      data.to.longitude
+    );
+
+    if (!toValidation.valid) {
+      socket.emit("route-error", { message: "Invalid to location" });
+      console.warn(`Invalid to location: ${toValidation.error}`);
+      return;
+    }
+
+    // ===== CALCULATE DISTANCE =====
+    const distance = calculateDistance(
+      fromValidation.latitude,
+      fromValidation.longitude,
+      toValidation.latitude,
+      toValidation.longitude
+    );
+
+    // ===== CALCULATE DURATION =====
+    const duration = calculateDuration(distance);
+
+    // ===== GENERATE ROUTE POINTS =====
+    const routePoints = generateRoute(
+      fromValidation.latitude,
+      fromValidation.longitude,
+      toValidation.latitude,
+      toValidation.longitude
+    );
+
+    // ===== CREATE ROUTE DATA OBJECT =====
+    const routeData = {
+      from: {
+        latitude: fromValidation.latitude,
+        longitude: fromValidation.longitude,
+        label: data.from.label || "Starting Point"
+      },
+      to: {
+        latitude: toValidation.latitude,
+        longitude: toValidation.longitude,
+        label: data.to.label || "Destination"
+      },
+      distance: distance,
+      duration: duration,
+      routePoints: routePoints
+    };
+
+    // ===== STORE ROUTE ON SERVER =====
+    userRoutes.set(socket.id, routeData);
+
+    // ===== BROADCAST ROUTE TO ALL CLIENTS =====
+    io.emit("receive-route", {
+      userId: socket.id,
+      ...routeData
     });
+
+    // ===== LOG FOR DEBUGGING =====
+    console.log(
+      `✅ Route set for ${socket.id.substring(0, 4)}: ${distance}km, ${duration}mins`
+    );
+  } catch (error) {
+    console.error("❌ Error setting route:", error.message);
+    socket.emit("route-error", {
+      message: "Server error processing route"
+    });
+  }
+});
+    // USER DISCONNECT with error handling
+  socket.on("disconnect", function () {
+  try {
+    activeUsers.delete(socket.id);
+    userUpdateTimestamps.delete(socket.id);
+    userRoutes.delete(socket.id); // ✅ ADD THIS LINE
+    socket.broadcast.emit("user-disconnect", socket.id);
+    io.emit("user-count", io.engine.clientsCount);
+    console.log(`❌ User ${socket.id.substring(0, 4)} disconnected`);
+  } catch (error) {
+    console.error("Error in disconnect handler:", error.message);
+  }
+});
 
     // Socket error handler
     socket.on("error", (error) => {
